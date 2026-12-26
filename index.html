@@ -3,10 +3,110 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>ChoreQuest</title>
+  <title>ChoreQuest · Hogar RPG</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --card-2: #0b1220;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --ok: #22c55e;
+      --warn: #f59e0b;
+      --danger: #ef4444;
+      --border: #334155;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding: 16px;
+    }
+    .wrap { max-width: 820px; margin: 0 auto; display: grid; gap: 16px; }
+    header {
+      display: flex; flex-wrap: wrap; gap: 12px; justify-content: space-between; align-items: center;
+      background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 14px 16px;
+    }
+    h1 { margin: 0; font-size: 1.25rem; }
+    .status { font-size: 0.85rem; color: var(--muted); }
+    .status.ok { color: var(--ok); }
+    .status.err { color: var(--danger); }
+    .players { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+    .player {
+      background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 14px;
+      display: flex; justify-content: space-between; align-items: center; gap: 10px;
+    }
+    .player.active { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+    .pts { font-size: 1.5rem; font-weight: 700; color: var(--accent); }
+    .card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 16px;
+      display: grid; gap: 12px;
+    }
+    h2 { margin: 0; font-size: 1.05rem; }
+    .row { display: flex; flex-wrap: wrap; gap: 8px; }
+    input, select, button {
+      border-radius: 10px; border: 1px solid var(--border); padding: 10px 12px; font-size: 0.95rem;
+    }
+    input, select { background: var(--card-2); color: var(--text); flex: 1 1 160px; }
+    button {
+      background: var(--accent); color: #06202a; font-weight: 700; cursor: pointer; border: none;
+    }
+    button.secondary { background: var(--card-2); color: var(--text); border: 1px solid var(--border); }
+    button.ok { background: var(--ok); color: #052e16; }
+    button.warn { background: var(--warn); color: #271500; }
+    button.danger { background: transparent; color: var(--danger); border: 1px solid var(--danger); padding: 6px 10px; }
+    .list { display: grid; gap: 8px; }
+    .item {
+      background: var(--card-2); border: 1px solid var(--border); border-radius: 12px; padding: 12px;
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px;
+    }
+    .meta { font-size: 0.85rem; color: var(--muted); }
+    .log { max-height: 180px; overflow: auto; font-size: 0.85rem; }
+  </style>
 </head>
 <body>
-  <div id="app">Cargando ChoreQuest...</div>
+  <div class="wrap">
+    <header>
+      <div>
+        <h1>ChoreQuest · Hogar RPG</h1>
+        <div id="syncStatus" class="status">Conectando con Supabase...</div>
+      </div>
+      <div class="row">
+        <button class="secondary" onclick="renamePlayers()">Renombrar jugadores</button>
+        <button class="secondary" onclick="loadFromCloud()">Recargar</button>
+      </div>
+    </header>
+
+    <section class="players" id="playersBox"></section>
+
+    <section class="card">
+      <h2>Nueva misión</h2>
+      <div class="row">
+        <input id="questTitle" placeholder="Ej. Pasar la aspiradora" />
+        <input id="questPts" type="number" min="5" step="5" value="20" style="max-width:110px" />
+        <button onclick="addQuest()">Añadir</button>
+      </div>
+      <div class="list" id="questsBox"></div>
+    </section>
+
+    <section class="card">
+      <h2>Premios y comodines</h2>
+      <div class="row">
+        <input id="rewardTitle" placeholder="Ej. Comodín cena libre" />
+        <input id="rewardCost" type="number" min="10" step="10" value="80" style="max-width:110px" />
+        <button class="warn" onclick="addReward()">Añadir premio</button>
+      </div>
+      <div class="list" id="rewardsBox"></div>
+    </section>
+
+    <section class="card">
+      <h2>Registro reciente</h2>
+      <div class="list log" id="logBox"></div>
+    </section>
+  </div>
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script>
@@ -15,55 +115,45 @@
     const HOUSEHOLD_ID = 'casa_principal';
     const APP_STORAGE_KEY = 'chorequest_state';
 
+    const DEFAULT_STATE = {
+      activePlayer: 'p1',
+      players: {
+        p1: { name: 'Jugador 1', points: 0 },
+        p2: { name: 'Jugador 2', points: 0 }
+      },
+      quests: [
+        { id: 'q1', title: 'Hacer la compra semanal', points: 40 },
+        { id: 'q2', title: 'Sacar la basura', points: 15 },
+        { id: 'q3', title: 'Cocinar la cena', points: 30 }
+      ],
+      rewards: [
+        { id: 'r1', title: 'Comodín no fregar', points: 60 },
+        { id: 'r2', title: 'Elegir peli o plan', points: 50 }
+      ],
+      logs: []
+    };
+
     const supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+    let state = structuredClone(DEFAULT_STATE);
     let isApplyingRemoteUpdate = false;
     let syncTimeout = null;
 
-    async function loadFromCloud() {
-      const { data, error } = await supabaseClient
-        .from('household_state')
-        .select('state')
-        .eq('id', HOUSEHOLD_ID)
-        .single();
-      if (error) {
-        document.getElementById('app').textContent = 'Error Supabase: ' + error.message;
-        return;
-      }
-      if (data && data.state && Object.keys(data.state).length > 0) {
-        localStorage.setItem(APP_STORAGE_KEY, JSON.stringify(data.state));
-      }
-      document.getElementById('app').textContent = 'ChoreQuest conectado a Supabase.';
+    function setStatus(msg, type = '') {
+      const el = document.getElementById('syncStatus');
+      el.textContent = msg;
+      el.className = 'status ' + type;
     }
 
-    function pushToCloud(stateObject) {
-      if (isApplyingRemoteUpdate) return;
-      clearTimeout(syncTimeout);
-      syncTimeout = setTimeout(async () => {
-        await supabaseClient.from('household_state').upsert({
-          id: HOUSEHOLD_ID,
-          state: stateObject,
-          updated_at: new Date().toISOString()
-        });
-      }, 250);
+    function addLog(text) {
+      const time = new Date().toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
+      state.logs = [{ id: crypto.randomUUID(), text: `${time} · ${text}` }, ...(state.logs || [])].slice(0, 30);
     }
 
-    supabaseClient
-      .channel('household_sync')
-      .on('postgres_changes', {
-        event: 'UPDATE',
-        schema: 'public',
-        table: 'household_state',
-        filter: `id=eq.${HOUSEHOLD_ID}`
-      }, (payload) => {
-        if (payload.new && payload.new.state) {
-          isApplyingRemoteUpdate = true;
-          localStorage.setItem(APP_STORAGE_KEY, JSON.stringify(payload.new.state));
-          isApplyingRemoteUpdate = false;
-        }
-      })
-      .subscribe();
-
-    loadFromCloud();
-  </script>
-</body>
-</html>
+    function render() {
+      const pBox = document.getElementById('playersBox');
+      pBox.innerHTML = '';
+      ['p1', 'p2'].forEach((id) => {
+        const p = state.players[id];
+        const div = document.createElement('div');
+        div.className = 'player ' + (state.activePlayer === id ? 'active' : '');
+        
