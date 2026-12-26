@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ChoreQuest</title>
+</head>
+<body>
+  <div id="app">Cargando ChoreQuest...</div>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script>
+    const SUPABASE_URL = 'https://hifaovidxipwsnldrcak.supabase.co';
+    const SUPABASE_KEY = 'sb_publishable_ef_D4Z4PIXZqUD7TmkF8Vg_YZLHseVF';
+    const HOUSEHOLD_ID = 'casa_principal';
+    const APP_STORAGE_KEY = 'chorequest_state';
+
+    const supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+    let isApplyingRemoteUpdate = false;
+    let syncTimeout = null;
+
+    async function loadFromCloud() {
+      const { data, error } = await supabaseClient
+        .from('household_state')
+        .select('state')
+        .eq('id', HOUSEHOLD_ID)
+        .single();
+      if (error) {
+        document.getElementById('app').textContent = 'Error Supabase: ' + error.message;
+        return;
+      }
+      if (data && data.state && Object.keys(data.state).length > 0) {
+        localStorage.setItem(APP_STORAGE_KEY, JSON.stringify(data.state));
+      }
+      document.getElementById('app').textContent = 'ChoreQuest conectado a Supabase.';
+    }
+
+    function pushToCloud(stateObject) {
+      if (isApplyingRemoteUpdate) return;
+      clearTimeout(syncTimeout);
+      syncTimeout = setTimeout(async () => {
+        await supabaseClient.from('household_state').upsert({
+          id: HOUSEHOLD_ID,
+          state: stateObject,
+          updated_at: new Date().toISOString()
+        });
+      }, 250);
+    }
+
+    supabaseClient
+      .channel('household_sync')
+      .on('postgres_changes', {
+        event: 'UPDATE',
+        schema: 'public',
+        table: 'household_state',
+        filter: `id=eq.${HOUSEHOLD_ID}`
+      }, (payload) => {
+        if (payload.new && payload.new.state) {
+          isApplyingRemoteUpdate = true;
+          localStorage.setItem(APP_STORAGE_KEY, JSON.stringify(payload.new.state));
+          isApplyingRemoteUpdate = false;
+        }
+      })
+      .subscribe();
+
+    loadFromCloud();
+  </script>
+</body>
+</html>
